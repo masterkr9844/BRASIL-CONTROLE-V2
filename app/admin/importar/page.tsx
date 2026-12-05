@@ -11,7 +11,7 @@ async function guard(){
  if(!s?.user) redirect("/");
  if(!s.user.id||!(process.env.ADMIN_DISCORD_IDS||"").split(",").map(x=>x.trim()).filter(Boolean).includes(s.user.id)) redirect("/perfil");
 }
-async function run(){
+async function run(form:FormData){
  "use server";
  await guard();
  let result="Falha na importação";
@@ -30,7 +30,8 @@ async function run(){
  if(!host||!user||!password)throw Error("config");
  await client.access({host,port:21,user,password,secure:false});
  const dir="/dayzxb/config";
- const file=(await client.list(dir)).filter(f=>f.isFile&&/^[a-zA-Z0-9_.-]+\.adm$/i.test(f.name)&&f.size<=2*1024*1024).sort((a,b)=>b.name.localeCompare(a.name))[0];
+ const selected=String(form.get("arquivo")||"");
+ const file=(await client.list(dir)).filter(f=>f.isFile&&/^[a-zA-Z0-9_.-]+\.adm$/i.test(f.name)&&f.size<=2*1024*1024).sort((a,b)=>b.name.localeCompare(a.name)).find(f=>!selected||f.name===selected);
  if(!file)throw Error("file");
  const chunks:Buffer[]=[];let total=0;
  await client.downloadTo(new Writable({write(chunk,enc,cb){total+=chunk.length;if(total>2*1024*1024)return cb(Error("limit"));chunks.push(Buffer.from(chunk));cb();}}),dir+"/"+file.name);
@@ -56,5 +57,7 @@ async function run(){
 }
 export default async function Importar({searchParams}:{searchParams:Promise<{resultado?:string}>}){
  await guard();const p=await searchParams;
- return <main className="shell"><h1>Importar logs</h1><p>Teste manual do arquivo ADM mais recente de até 2 MB.</p><p>{p.resultado}</p><form action={run}><button type="submit">Importar arquivo ADM</button></form><a href="/admin/banco" style={{color:"inherit"}}>Banco de dados</a></main>;
+ const client=new Client(10000);let files:string[]=[];let error="";
+ try{const host=process.env.NITRADO_FTP_HOST,user=process.env.NITRADO_FTP_USER,password=process.env.NITRADO_FTP_PASS;if(!host||!user||!password)throw Error("config");await client.access({host,port:21,user,password,secure:false});files=(await client.list("/dayzxb/config")).filter(f=>f.isFile&&/^[a-zA-Z0-9_.-]+\.adm$/i.test(f.name)&&f.size<=2*1024*1024).map(f=>f.name).sort().reverse();}catch{error="Não foi possível listar arquivos.";}finally{client.close();}
+ return <main className="shell"><h1>Importar logs</h1><p>Importação individual de arquivos ADM de até 2 MB.</p><p>{p.resultado}</p><p>{files.length} arquivos disponíveis. {error}</p><form action={run}><label htmlFor="arquivo">Arquivo ADM</label><select id="arquivo" name="arquivo" style={{display:"block",maxWidth:"100%",padding:12,margin:"12px 0",background:"#18181b",color:"white"}}>{files.map(name=><option key={name} value={name}>{name}</option>)}</select><button type="submit" disabled={!files.length}>Importar arquivo ADM</button></form><a href="/admin/banco" style={{color:"inherit"}}>Banco de dados</a></main>;
 }
