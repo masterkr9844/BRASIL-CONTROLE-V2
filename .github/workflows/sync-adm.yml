@@ -1,0 +1,21 @@
+name: Sincronizar logs ADM
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dayz-adm-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Importar próximo lote
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_SECRET"
+          curl --fail-with-body --silent --show-error --max-time 90 -X POST -H "Authorization: Bearer $CRON_SECRET" https://brasil-controle-v2-3riw.vercel.app/api/sync
