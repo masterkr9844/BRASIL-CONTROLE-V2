@@ -31,8 +31,13 @@ async function run(form:FormData){
  await client.access({host,port:21,user,password,secure:false});
  const dir="/dayzxb/config";
  const selected=String(form.get("arquivo")||"");
- const file=(await client.list(dir)).filter(f=>f.isFile&&/^[a-zA-Z0-9_.-]+\.adm$/i.test(f.name)&&f.size<=2*1024*1024).sort((a,b)=>b.name.localeCompare(a.name)).find(f=>!selected||f.name===selected);
- if(!file)throw Error("file");
+ const available=(await client.list(dir)).filter(f=>f.isFile&&/^[a-zA-Z0-9_.-]+\.adm$/i.test(f.name)&&f.size<=2*1024*1024).sort((a,b)=>b.name.localeCompare(a.name)).filter(f=>!selected||f.name===selected);
+ const batch=form.get("modo")==="lote";
+ let candidates=available;
+ if(batch){const u=new URL("/rest/v1/log_files?select=name,processed_bytes&limit=1000",base);const res=await fetch(u,{headers:{apikey:key,...(key.startsWith("sb_secret_")?{}:{Authorization:"Bearer "+key})},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error("log_files HTTP "+res.status);const done=new Map<string,number>((await res.json()).map((x:{name:string,processed_bytes:number})=>[x.name,Number(x.processed_bytes)]));candidates=available.filter(f=>done.get(f.name)!==f.size).reverse();}
+ let completed=0, records=0;const started=Date.now();
+ for(const file of candidates.slice(0,batch?3:1)){
+ if(completed && Date.now()-started>25000)break;
  const chunks:Buffer[]=[];let total=0;
  await client.downloadTo(new Writable({write(chunk,enc,cb){total+=chunk.length;if(total>2*1024*1024)return cb(Error("limit"));chunks.push(Buffer.from(chunk));cb();}}),dir+"/"+file.name);
  const raw=Buffer.concat(chunks).toString("utf8");
@@ -51,7 +56,9 @@ async function run(form:FormData){
  await save("log_files",[{name:file.name,processed_bytes:0}],"name",true);
  for(let i=0;i<events.length;i+=200)await save("game_events",events.slice(i,i+200),"file_name,line_number",true);
  await save("log_files",[{name:file.name,processed_bytes:total,updated_at:now}],"name");
- result="Importação concluída: "+players.size+" jogadores identificados e "+events.length+" registros analisados.";
+ completed++;records+=events.length;
+ }
+ result="Importação concluída: "+completed+" arquivos processados, "+records+" registros analisados. "+(batch?Math.max(0,candidates.length-completed)+" arquivos pendentes neste levantamento.":"");
  }catch(e){const m=e instanceof Error?e.message:"";if(/^[a-z_]+ HTTP [0-9]+$/.test(m))result+=": "+m;}finally{client.close();}
  redirect("/admin/importar?resultado="+encodeURIComponent(result));
 }
@@ -59,5 +66,5 @@ export default async function Importar({searchParams}:{searchParams:Promise<{res
  await guard();const p=await searchParams;
  const client=new Client(10000);let files:string[]=[];let error="";
  try{const host=process.env.NITRADO_FTP_HOST,user=process.env.NITRADO_FTP_USER,password=process.env.NITRADO_FTP_PASS;if(!host||!user||!password)throw Error("config");await client.access({host,port:21,user,password,secure:false});files=(await client.list("/dayzxb/config")).filter(f=>f.isFile&&/^[a-zA-Z0-9_.-]+\.adm$/i.test(f.name)&&f.size<=2*1024*1024).map(f=>f.name).sort().reverse();}catch{error="Não foi possível listar arquivos.";}finally{client.close();}
- return <main className="shell"><h1>Importar logs</h1><p>Importação individual de arquivos ADM de até 2 MB.</p><p>{p.resultado}</p><p>{files.length} arquivos disponíveis. {error}</p><form action={run}><label htmlFor="arquivo">Arquivo ADM</label><select id="arquivo" name="arquivo" style={{display:"block",maxWidth:"100%",padding:12,margin:"12px 0",background:"#18181b",color:"white"}}>{files.map(name=><option key={name} value={name}>{name}</option>)}</select><button type="submit" disabled={!files.length}>Importar arquivo ADM</button></form><a href="/admin/banco" style={{color:"inherit"}}>Banco de dados</a></main>;
+ return <main className="shell"><h1>Importar logs</h1><p>Importação individual de arquivos ADM de até 2 MB.</p><p>{p.resultado}</p><p>{files.length} arquivos disponíveis. {error}</p><form action={run}><label htmlFor="arquivo">Arquivo ADM</label><select id="arquivo" name="arquivo" style={{display:"block",maxWidth:"100%",padding:12,margin:"12px 0",background:"#18181b",color:"white"}}>{files.map(name=><option key={name} value={name}>{name}</option>)}</select><button type="submit" disabled={!files.length}>Importar arquivo ADM</button></form><form action={run}><input type="hidden" name="modo" value="lote"/><button type="submit" disabled={!files.length}>Importar próximo lote (até 3 arquivos)</button></form><a href="/admin/banco" style={{color:"inherit"}}>Banco de dados</a></main>;
 }
